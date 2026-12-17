@@ -1,7 +1,7 @@
 <?php
 /**
  * EKC module: hardening
- * Version: 1.1.1
+ * Version: 1.2.0
  * Requires: common
  * Replaces: disable-xml-rpc, disable-xml-rpc-api, stop-user-enumeration, disable-file-editor, wp-security-txt
  * Summary: Vypnuté XML-RPC, zakázaný editor souborů, skrytá verze WordPressu a uživatelská jména, batch API jen pro přihlášené, blok souborů jádra v .htaccess, security.txt.
@@ -44,7 +44,7 @@ ekc_settings_register(
 		'type'    => 'bool',
 		'default' => true,
 		'label'   => 'Skrýt uživatelská jména',
-		'help'    => 'Pro nepřihlášené: adresy ?author=… a archivy autorů přesměrují na úvodní stránku, seznam uživatelů v REST API není, oEmbed bez jména autora.',
+		'help'    => 'Pro nepřihlášené: adresy ?author=… a archivy autorů přesměrují na úvodní stránku, seznam uživatelů v REST API není, oEmbed bez jména autora. Přihlášení přes REST ani zapomenuté heslo neprozradí, jestli účet existuje, komentáře nemají třídu s loginem autora.',
 		'section' => 'Zabezpečení',
 		'group'   => 'WordPress',
 	)
@@ -193,10 +193,58 @@ function ekc_hardening_oembed_author( $data ) {
 	return $data;
 }
 
+/**
+ * REST s aplikačním heslem: jádro rozliší neexistující jméno nebo e-mail (invalid_username,
+ * invalid_email) od chybného hesla. Jedna společná chyba neprozradí, jestli účet existuje.
+ *
+ * @param WP_Error|null|true $result Dosavadní výsledek ověření.
+ * @return WP_Error|null|true
+ */
+function ekc_hardening_rest_auth_errors( $result ) {
+	if ( is_wp_error( $result ) && array_intersect( $result->get_error_codes(), array( 'invalid_username', 'invalid_email', 'incorrect_password', 'application_passwords_disabled_for_user' ) ) ) {
+		return new WP_Error( 'incorrect_password', 'Neplatné přihlašovací údaje.', array( 'status' => 401 ) );
+	}
+	return $result;
+}
+
+/**
+ * Zapomenuté heslo pro neexistující jméno nebo e-mail: místo „Neexistuje účet…“ stejná odpověď
+ * jako po odeslání e-mailu (jen na wp-login.php; jiné chyby, např. prázdné pole nebo limit
+ * z login-guard, zůstávají).
+ *
+ * @param WP_Error      $errors    Chyby.
+ * @param WP_User|false $user_data Uživatel, nebo false.
+ */
+function ekc_hardening_lostpassword( $errors, $user_data = false ): void {
+	if ( $user_data || ! $errors instanceof WP_Error || 'wp-login.php' !== ( $GLOBALS['pagenow'] ?? '' ) ) {
+		return;
+	}
+	if ( array_diff( $errors->get_error_codes(), array( 'invalid_email', 'invalid_username', 'invalidcombo' ) ) ) {
+		return;
+	}
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- stejně jako wp-login.php
+	$to = ! empty( $_REQUEST['redirect_to'] ) ? wp_unslash( (string) $_REQUEST['redirect_to'] ) : 'wp-login.php?checkemail=confirm'; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- čistí wp_safe_redirect
+	wp_safe_redirect( $to );
+	exit;
+}
+
+/**
+ * Komentáře registrovaných uživatelů bez třídy comment-author-<nicename> (nicename bývá login).
+ *
+ * @param string[] $classes Třídy komentáře.
+ * @return string[]
+ */
+function ekc_hardening_comment_class( $classes ) {
+	return array_values( array_filter( (array) $classes, static fn( $c ) => ! str_starts_with( (string) $c, 'comment-author-' ) ) );
+}
+
 if ( ekc_opt( 'hide_users' ) ) {
 	add_action( 'template_redirect', 'ekc_hardening_author_redirect', 1 );
 	add_filter( 'rest_endpoints', 'ekc_hardening_rest_users' );
 	add_filter( 'oembed_response_data', 'ekc_hardening_oembed_author' );
+	add_filter( 'rest_authentication_errors', 'ekc_hardening_rest_auth_errors', 100 );
+	add_action( 'lostpassword_post', 'ekc_hardening_lostpassword', 20, 2 );
+	add_filter( 'comment_class', 'ekc_hardening_comment_class' );
 }
 
 /* -------------------------------------------------------------------------

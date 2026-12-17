@@ -1,7 +1,7 @@
 <?php
 /**
  * EKC module: login-guard
- * Version: 1.2.0
+ * Version: 1.3.0
  * Requires: common
  * Replaces: limit-login-attempts-reloaded, loginizer, advanced-nocaptcha-recaptcha, all-in-one-wp-security-and-firewall
  * Summary: Limit pokusů o přihlášení s eskalací blokace, zbývajícími pokusy a zrušením blokací.
@@ -15,9 +15,11 @@ defined( 'ABSPATH' ) || exit;
  * Volitelně se pokusy počítají a blokují za celou síť (/24 u IPv4, /64 u IPv6) – proti útokům,
  * které střídají adresy v jednom rozsahu a z jedné adresy zkusí jen jednou dvakrát.
  * Adresy a rozsahy na whitelistu (login_whitelist) se nepočítají ani neblokují.
- * Platí pro wp-login.php i další místa, kde se ověřuje heslo (aplikační hesla, XML-RPC),
- * a pro chybné kódy dvoufázového ověření (modul two-factor). Během blokace se pokusy
- * nepočítají ani neprodlužují blokaci.
+ * Platí pro wp-login.php i další místa, kde se ověřuje heslo přes filtr authenticate (XML-RPC),
+ * pro aplikační hesla v REST (jádro je ověřuje zvlášť, viz níže) a pro chybné kódy dvoufázového
+ * ověření (modul two-factor). Během blokace se pokusy nepočítají ani neprodlužují blokaci.
+ * Pokus se počítá předem a pod zámkem MySQL (GET_LOCK), takže limit neobejdou ani souběžné
+ * požadavky. Zapomenuté heslo má vlastní limit žádostí z IP a e-mailů na uživatele.
  *
  * Počítadla i blokace jsou v jedné option ekc_lockouts (bez autoloadu), ne v transientech:
  * s perzistentní object cache se transienty nedají vypsat ani hromadně smazat.
@@ -267,6 +269,55 @@ function ekc_lockouts(): array {
 }
 
 /**
+ * Zámek nad option ekc_lockouts (MySQL GET_LOCK), aby souběžné požadavky nepřepisovaly
+ * počítadla jeden druhému. Po získání zámku zahodí option z cache požadavku, ať se čte čerstvá.
+ * Bez podpory GET_LOCK nebo po vypršení čekání pokračuje bez zámku (chování jako dřív).
+ *
+ * @return bool Zámek získán (pak ho uvolni ekc_lockouts_release()).
+ */
+function ekc_lockouts_lock(): bool {
+	global $wpdb;
+	$got = '1' === (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, %d)', $wpdb->prefix . 'ekc_lockouts', 3 ) );
+	wp_cache_delete( 'ekc_lockouts', 'options' );
+	wp_cache_delete( 'notoptions', 'options' );
+	return $got;
+}
+
+/**
+ * Uvolní zámek z ekc_lockouts_lock().
+ *
+ * @param bool $got Zámek byl získán.
+ */
+function ekc_lockouts_release( bool $got ): void {
+	global $wpdb;
+	if ( $got ) {
+		$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $wpdb->prefix . 'ekc_lockouts' ) );
+	}
+}
+
+/**
+ * Záznam klíče s výchozími hodnotami.
+ *
+ * @param array  $data Data.
+ * @param string $key  Klíč (IP nebo síť).
+ * @return array{f:int,s:int,l:int,n:int,w:int,u:string,i:string}
+ */
+function ekc_lockouts_row( array $data, string $key ): array {
+	return array_merge(
+		array(
+			'f' => 0,
+			's' => 0,
+			'l' => 0,
+			'n' => 0,
+			'w' => 0,
+			'u' => '',
+			'i' => '',
+		),
+		(array) ( $data[ $key ] ?? array() )
+	);
+}
+
+/**
  * Uloží sledované IP adresy (bez autoloadu; prázdné = smazat option).
  *
  * @param array $data Data.
@@ -317,19 +368,20 @@ function ekc_lockouts_active(): int {
  * @return int Počet zrušených blokací.
  */
 function ekc_lockouts_clear( string $ip = '' ): int {
+	$lock = ekc_lockouts_lock();
 	$data = ekc_lockouts();
 	$now  = time();
 	if ( '' === $ip ) {
 		$count = count( array_filter( $data, static fn( $row ) => (int) ( $row['l'] ?? 0 ) > $now ) );
 		ekc_lockouts_save( array() );
-		return $count;
+	} elseif ( isset( $data[ $ip ] ) ) {
+		$count = (int) ( $data[ $ip ]['l'] ?? 0 ) > $now ? 1 : 0;
+		unset( $data[ $ip ] );
+		ekc_lockouts_save( $data );
+	} else {
+		$count = 0;
 	}
-	if ( ! isset( $data[ $ip ] ) ) {
-		return 0;
-	}
-	$count = (int) ( $data[ $ip ]['l'] ?? 0 ) > $now ? 1 : 0;
-	unset( $data[ $ip ] );
-	ekc_lockouts_save( $data );
+	ekc_lockouts_release( $lock );
 	return $count;
 }
 
@@ -360,11 +412,119 @@ function ekc_login_duration_label( int $seconds ): string {
 
 /* -------------------------------------------------------------------------
  * Přihlášení
+ * Pokus se započítá ještě před ověřením hesla, atomicky pod zámkem (ekc_lockouts_lock()).
+ * Souběžné požadavky tak limit neobejdou: ověří se jich nejvýš login_attempts, další se odmítnou
+ * bez ohledu na výsledek hesla. Správné heslo pokus vrátí (u účtu s 2FA pak počítá kód),
+ * úspěšné přihlášení počítadlo vynuluje a chybný pokus po dosažení limitu nastaví blokaci.
  * ---------------------------------------------------------------------- */
 
 /**
- * Zablokovaná IP se nepřihlásí ani správným heslem. Chybné jméno, e-mail i heslo mají stejnou
- * hlášku (neprozradí, jestli uživatel existuje), u posledních dvou pokusů se zbývajícím počtem.
+ * Stav aktuálního požadavku: pre = pokus započítaný předem a zatím nevyřízený (chybou,
+ * vrácením, nebo úspěchem), rejected = poslední pokus odmítnutý bez ověření.
+ *
+ * @param array|null $set Nové hodnoty (sloučí se).
+ * @return array{pre:bool,rejected:bool}
+ */
+function ekc_login_guard_request( ?array $set = null ): array {
+	static $state = array(
+		'pre'      => false,
+		'rejected' => false,
+	);
+	if ( null !== $set ) {
+		$state = array_merge( $state, $set );
+	}
+	return $state;
+}
+
+/**
+ * Započítá pokus o přihlášení (heslo, kód 2FA) ještě před jeho ověřením.
+ *
+ * @param string $username Zadané jméno.
+ * @return bool false = IP je zablokovaná nebo vyčerpala pokusy v okně, pokus se nemá ověřovat.
+ */
+function ekc_login_guard_attempt( string $username = '' ): bool {
+	if ( ekc_login_guard_request()['pre'] ) {
+		return true; // už započítaný a nevyřízený (např. opakované volání v jednom ověření)
+	}
+	ekc_login_guard_request( array( 'rejected' => false ) );
+	if ( ! ekc_opt( 'login_protection' ) ) {
+		return true;
+	}
+	$ip = ekc_client_ip();
+	if ( ekc_login_whitelisted( $ip ) ) {
+		return true;
+	}
+	$key  = ekc_login_guard_key( $ip );
+	$lock = ekc_lockouts_lock();
+	$data = ekc_lockouts();
+	if ( ekc_login_locked_until( $ip ) ) {
+		ekc_lockouts_release( $lock );
+		ekc_login_guard_request( array( 'rejected' => true ) );
+		return false;
+	}
+	$row = ekc_lockouts_row( $data, $key );
+	$now = time();
+	if ( (int) $row['s'] + ekc_login_window() <= $now ) {
+		$row['f'] = 0;
+		$row['s'] = $now;
+	}
+	$row['f'] = (int) $row['f'] + 1;
+	if ( '' !== $username ) {
+		$row['u'] = mb_substr( sanitize_user( $username, false ), 0, 60 );
+	}
+	$row['i']     = $ip;
+	$data[ $key ] = $row;
+	ekc_lockouts_save( $data );
+	ekc_lockouts_release( $lock );
+
+	if ( $row['f'] > (int) ekc_opt( 'login_attempts' ) ) {
+		ekc_login_guard_request( array( 'rejected' => true ) );
+		return false;
+	}
+	ekc_login_guard_request( array( 'pre' => true ) );
+	return true;
+}
+
+/**
+ * Vrátí pokus započítaný předem (heslo bylo správné).
+ */
+function ekc_login_guard_refund(): void {
+	if ( ! ekc_login_guard_request()['pre'] ) {
+		return;
+	}
+	ekc_login_guard_request( array( 'pre' => false ) );
+	$key  = ekc_login_guard_key();
+	$lock = ekc_lockouts_lock();
+	$data = ekc_lockouts();
+	if ( ! empty( $data[ $key ]['f'] ) ) {
+		$data[ $key ]['f'] = (int) $data[ $key ]['f'] - 1;
+		ekc_lockouts_save( ekc_lockouts_prune_row( $data, $key ) );
+	}
+	ekc_lockouts_release( $lock );
+}
+
+/**
+ * Filtr authenticate (priorita 1): pokus s vyplněným jménem i heslem započítat před ověřením.
+ *
+ * @param WP_User|WP_Error|null $user     Výsledek ověření.
+ * @param string                $username Uživatelské jméno.
+ * @param string                $password Heslo.
+ * @return WP_User|WP_Error|null
+ */
+function ekc_login_guard_precount( $user, $username = '', $password = '' ) {
+	if ( $user instanceof WP_User || '' === (string) $username || '' === (string) $password ) {
+		ekc_login_guard_request( array( 'rejected' => false ) );
+		return $user;
+	}
+	ekc_login_guard_attempt( (string) $username );
+	return $user;
+}
+add_filter( 'authenticate', 'ekc_login_guard_precount', 1, 3 );
+
+/**
+ * Zablokovaná IP (nebo pokus nad limit) se nepřihlásí ani správným heslem. Chybné jméno, e-mail
+ * i heslo mají stejnou hlášku (neprozradí, jestli uživatel existuje), u posledních dvou pokusů
+ * se zbývajícím počtem.
  *
  * @param WP_User|WP_Error|null $user     Výsledek ověření.
  * @param string                $username Uživatelské jméno.
@@ -374,28 +534,35 @@ function ekc_login_guard_authenticate( $user, $username ) {
 	if ( ! ekc_opt( 'login_protection' ) ) {
 		return $user;
 	}
+	$state = ekc_login_guard_request();
 	$key   = ekc_login_guard_key();
-	$data  = ekc_lockouts();
-	$row   = $data[ $key ] ?? array();
+	$row   = ekc_lockouts_row( ekc_lockouts(), $key );
 	$white = ekc_login_whitelisted();
-	$until = $white ? 0 : max( (int) ( $row['l'] ?? 0 ), ekc_login_locked_until( ekc_client_ip() ) );
+	$until = $white ? 0 : max( (int) $row['l'], ekc_login_locked_until( ekc_client_ip() ) );
 
-	if ( $until > time() ) {
+	if ( $until > time() || ( $state['rejected'] && ! $white ) ) {
 		return new WP_Error(
 			'ekc_locked',
-			'<strong>Chyba:</strong> Příliš mnoho neúspěšných pokusů o přihlášení. Zkuste to znovu za ' . esc_html( ekc_login_duration_label( $until - time() ) ) . '.'
+			'<strong>Chyba:</strong> Příliš mnoho neúspěšných pokusů o přihlášení. Zkuste to znovu '
+			. ( $until > time() ? 'za ' . esc_html( ekc_login_duration_label( $until - time() ) ) : 'později' ) . '.'
 		);
 	}
 
+	if ( $user instanceof WP_User ) {
+		ekc_login_guard_refund();
+		return $user;
+	}
+
 	if ( is_wp_error( $user ) && array_intersect( $user->get_error_codes(), array( 'invalid_username', 'invalid_email', 'incorrect_password' ) ) ) {
-		$fails = ( (int) ( $row['s'] ?? 0 ) + ekc_login_window() > time() ? (int) ( $row['f'] ?? 0 ) : 0 ) + 1;
-		$left  = (int) ekc_opt( 'login_attempts' ) - $fails;
-		$text  = '<strong>Chyba:</strong> Nesprávné uživatelské jméno, e-mail nebo heslo.';
+		$in_window = (int) $row['s'] + ekc_login_window() > time() ? (int) $row['f'] : 0;
+		$fails     = $state['pre'] ? $in_window : $in_window + 1;
+		$left      = (int) ekc_opt( 'login_attempts' ) - $fails;
+		$text      = '<strong>Chyba:</strong> Nesprávné uživatelské jméno, e-mail nebo heslo.';
 		if ( $white ) {
 			$left = PHP_INT_MAX; // whitelist: bez počítání a bez hlášky o zbývajících pokusech
 		}
 		if ( $left <= 0 ) {
-			$recent = (int) ( $row['w'] ?? 0 ) + DAY_IN_SECONDS > time() ? (int) ( $row['n'] ?? 0 ) : 0;
+			$recent = (int) $row['w'] + DAY_IN_SECONDS > time() ? (int) $row['n'] : 0;
 			$text   = '<strong>Chyba:</strong> Příliš mnoho neúspěšných pokusů o přihlášení. Přihlášení je zablokované na ' . esc_html( ekc_login_duration_label( ekc_login_lockout_duration( $recent + 1 ) ) ) . '.';
 		} elseif ( $left <= 2 ) {
 			$text .= ' ' . ekc_plural( $left, 'Zbývá %d pokus.', 'Zbývají %d pokusy.', 'Zbývá %d pokusů.' );
@@ -408,7 +575,8 @@ function ekc_login_guard_authenticate( $user, $username ) {
 add_filter( 'authenticate', 'ekc_login_guard_authenticate', 99, 2 );
 
 /**
- * Neúspěšný pokus: započítat a po limitu zablokovat. Během blokace se nic nepočítá.
+ * Neúspěšný pokus: započítat (pokud už není započítaný předem) a po limitu zablokovat.
+ * Během blokace se nic nepočítá ani neprodlužuje.
  *
  * @param string        $username Zadané jméno.
  * @param WP_Error|null $error    Chyba (WP 5.4+).
@@ -424,43 +592,40 @@ function ekc_login_guard_failed( $username, $error = null ): void {
 	if ( ekc_login_whitelisted( $ip ) ) {
 		return;
 	}
+	$pre = ekc_login_guard_request()['pre'];
+	ekc_login_guard_request( array( 'pre' => false ) );
+
 	$key  = ekc_login_guard_key( $ip );
 	$now  = time();
+	$lock = ekc_lockouts_lock();
 	$data = ekc_lockouts();
-	$row  = array_merge(
-		array(
-			'f' => 0,
-			's' => 0,
-			'l' => 0,
-			'n' => 0,
-			'w' => 0,
-			'u' => '',
-			'i' => '',
-		),
-		(array) ( $data[ $key ] ?? array() )
-	);
+	$row  = ekc_lockouts_row( $data, $key );
 	if ( (int) $row['l'] > $now || ekc_login_locked_until( $ip ) ) {
+		ekc_lockouts_release( $lock );
 		return; // blokace běží – nepočítat ani neprodlužovat
 	}
-	if ( (int) $row['s'] + ekc_login_window() <= $now ) {
-		$row['f'] = 0;
-		$row['s'] = $now;
+	if ( ! $pre ) {
+		if ( (int) $row['s'] + ekc_login_window() <= $now ) {
+			$row['f'] = 0;
+			$row['s'] = $now;
+		}
+		$row['f'] = (int) $row['f'] + 1;
 	}
-	$row['f'] = (int) $row['f'] + 1;
 	$row['u'] = mb_substr( sanitize_user( (string) $username, false ), 0, 60 );
 	$row['i'] = $ip;
 
 	$duration = 0;
 	if ( $row['f'] >= (int) ekc_opt( 'login_attempts' ) ) {
-		$row['n']  = (int) $row['w'] + DAY_IN_SECONDS > $now ? (int) $row['n'] + 1 : 1;
-		$duration  = ekc_login_lockout_duration( (int) $row['n'] );
-		$row['l']  = $now + $duration;
-		$row['w']  = $now;
-		$row['f']  = 0;
-		$row['s']  = 0;
+		$row['n'] = (int) $row['w'] + DAY_IN_SECONDS > $now ? (int) $row['n'] + 1 : 1;
+		$duration = ekc_login_lockout_duration( (int) $row['n'] );
+		$row['l'] = $now + $duration;
+		$row['w'] = $now;
+		$row['f'] = 0;
+		$row['s'] = 0;
 	}
 	$data[ $key ] = $row;
 	ekc_lockouts_save( $data );
+	ekc_lockouts_release( $lock );
 
 	if ( $duration && function_exists( 'ekc_login_log_add' ) ) {
 		ekc_login_log_add( 'lockout', (string) $username, $duration );
@@ -472,14 +637,21 @@ add_action( 'wp_login_failed', 'ekc_login_guard_failed', 10, 2 );
  * Úspěšné přihlášení vynuluje chybné pokusy (počet blokací za 24 h zůstává).
  */
 function ekc_login_guard_success(): void {
+	ekc_login_guard_request(
+		array(
+			'pre'      => false,
+			'rejected' => false,
+		)
+	);
 	$key  = ekc_login_guard_key();
+	$lock = ekc_lockouts_lock();
 	$data = ekc_lockouts();
-	if ( empty( $data[ $key ]['f'] ) ) {
-		return;
+	if ( ! empty( $data[ $key ]['f'] ) ) {
+		$data[ $key ]['f'] = 0;
+		$data[ $key ]['s'] = 0;
+		ekc_lockouts_save( ekc_lockouts_prune_row( $data, $key ) );
 	}
-	$data[ $key ]['f'] = 0;
-	$data[ $key ]['s'] = 0;
-	ekc_lockouts_save( ekc_lockouts_prune_row( $data, $key ) );
+	ekc_lockouts_release( $lock );
 }
 add_action( 'wp_login', 'ekc_login_guard_success' );
 
@@ -497,6 +669,93 @@ function ekc_lockouts_prune_row( array $data, string $ip ): array {
 	}
 	return $data;
 }
+
+/* -------------------------------------------------------------------------
+ * Aplikační hesla (REST)
+ * Jádro je ověřuje mimo filtr authenticate a wp_login_failed nevolá. Chybné jméno, e-mail nebo
+ * heslo se tu ohlásí jako wp_login_failed (počítá se do blokace i do logu přihlášení) a ze
+ * zablokované IP se aplikační heslo vůbec neověřuje (požadavek pokračuje jako nepřihlášený).
+ * ---------------------------------------------------------------------- */
+
+/**
+ * Chybné aplikační heslo jako neúspěšný pokus o přihlášení.
+ *
+ * @param WP_Error $error Chyba z wp_authenticate_application_password().
+ */
+function ekc_login_guard_app_password_failed( $error ): void {
+	if ( ! $error instanceof WP_Error || ! array_intersect( $error->get_error_codes(), array( 'invalid_username', 'invalid_email', 'incorrect_password', 'application_passwords_disabled_for_user' ) ) ) {
+		return;
+	}
+	$user = isset( $_SERVER['PHP_AUTH_USER'] ) ? sanitize_user( wp_unslash( (string) $_SERVER['PHP_AUTH_USER'] ), false ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- čistí sanitize_user
+	do_action( 'wp_login_failed', $user, $error );
+}
+add_action( 'application_password_failed_authentication', 'ekc_login_guard_app_password_failed' );
+
+/**
+ * Zablokovaná IP: aplikační heslo neověřovat (ani správné, a bez rozdílu v odpovědi).
+ *
+ * @param bool $is_api Požadavek na API.
+ * @return bool
+ */
+function ekc_login_guard_app_password_gate( $is_api ) {
+	if ( $is_api && ekc_opt( 'login_protection' ) && ekc_login_locked_until( ekc_client_ip() ) ) {
+		return false;
+	}
+	return $is_api;
+}
+add_filter( 'application_password_is_api_request', 'ekc_login_guard_app_password_gate', 99 );
+
+/* -------------------------------------------------------------------------
+ * Zapomenuté heslo: limit žádostí z jedné IP a e-mailů jednomu uživateli (proti zahlcení
+ * schránky). Nad limitem uživatele se formulář tváří jako odeslaný, aby limit neprozradil,
+ * že účet existuje.
+ * ---------------------------------------------------------------------- */
+
+const EKC_LOSTPASS_IP   = 5; // žádostí o nové heslo z jedné IP (sítě) za 15 minut
+const EKC_LOSTPASS_USER = 3; // e-mailů s odkazem jednomu uživateli za hodinu
+
+/**
+ * Odpověď jako po odeslání e-mailu (stejné přesměrování jako wp-login.php).
+ */
+function ekc_login_guard_lostpassword_sent(): void {
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- stejně jako wp-login.php
+	$to = ! empty( $_REQUEST['redirect_to'] ) ? wp_unslash( (string) $_REQUEST['redirect_to'] ) : 'wp-login.php?checkemail=confirm'; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- čistí wp_safe_redirect
+	wp_safe_redirect( $to );
+	exit;
+}
+
+/**
+ * Limity zapomenutého hesla (akce lostpassword_post, jen na wp-login.php).
+ *
+ * @param WP_Error      $errors    Chyby.
+ * @param WP_User|false $user_data Uživatel, nebo false.
+ */
+function ekc_login_guard_lostpassword( $errors, $user_data = false ): void {
+	if ( ! ekc_opt( 'login_protection' ) || ! $errors instanceof WP_Error || 'wp-login.php' !== ( $GLOBALS['pagenow'] ?? '' ) || in_array( 'empty_username', $errors->get_error_codes(), true ) ) {
+		return;
+	}
+	$ip = ekc_client_ip();
+	if ( ekc_login_whitelisted( $ip ) ) {
+		return;
+	}
+	$ip_key = 'ekc_lp_' . md5( ekc_login_guard_key( $ip ) . '|' . wp_salt( 'nonce' ) );
+	$count  = (int) get_transient( $ip_key );
+	if ( $count >= EKC_LOSTPASS_IP ) {
+		$errors->add( 'ekc_locked', '<strong>Chyba:</strong> Příliš mnoho žádostí o nové heslo. Zkuste to znovu později.' );
+		return;
+	}
+	set_transient( $ip_key, $count + 1, 15 * MINUTE_IN_SECONDS );
+	if ( ! $user_data instanceof WP_User ) {
+		return;
+	}
+	$user_key = 'ekc_lp_u' . $user_data->ID;
+	$sent     = (int) get_transient( $user_key );
+	if ( $sent >= EKC_LOSTPASS_USER ) {
+		ekc_login_guard_lostpassword_sent(); // nad limitem nic neposílat, ale odpovědět stejně
+	}
+	set_transient( $user_key, $sent + 1, HOUR_IN_SECONDS );
+}
+add_action( 'lostpassword_post', 'ekc_login_guard_lostpassword', 5, 2 );
 
 /* -------------------------------------------------------------------------
  * Zablokované adresy a jejich zrušení nad tabulkou logu přihlášení

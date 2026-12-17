@@ -1,7 +1,7 @@
 <?php
 /**
  * EKC module: two-factor
- * Version: 1.1.0
+ * Version: 1.2.0
  * Requires: common
  * Replaces: two-factor, wp-2fa, wordfence-login-security, google-authenticator
  * Summary: Dvoufázové ověření kódem z aplikace (TOTP) se záložními kódy, volitelně povinné pro správce.
@@ -16,7 +16,7 @@ defined( 'ABSPATH' ) || exit;
  * na šestimístný kód (TOTP podle RFC 6238: SHA-1, 30 s, tolerance ±1 krok, kód jde použít jen
  * jednou). QR kód kreslí modul sám (SVG), nic se neposílá ven.
  *
- * Aplikační hesla (REST, wp.py, mobilní aplikace) dvoufázovým ověřením neprochází. Ostatní cesty,
+ * Aplikační hesla (REST, skripty, mobilní aplikace) dvoufázovým ověřením neprochází. Ostatní cesty,
  * kde se ověřuje heslo (XML-RPC, formuláře jiných pluginů přes wp_signon), účet s ověřením odmítnou.
  * Chybné kódy se počítají do blokace (modul login-guard, akce wp_login_failed s chybou
  * ekc_2fa_invalid) a do logu jako událost twofactor (modul login-log).
@@ -408,7 +408,8 @@ function ekc_2fa_verify(): void {
 		ekc_2fa_back_to_login( 'expired' );
 	}
 	$locked = static fn(): bool => function_exists( 'ekc_login_locked_until' ) && ekc_opt( 'login_protection' ) && ekc_login_locked_until( ekc_client_ip() ) > 0;
-	if ( $locked() ) {
+	// Kód se počítá do blokace předem (login-guard 1.3+), aby souběžné pokusy neobešly limit.
+	if ( $locked() || ( function_exists( 'ekc_login_guard_attempt' ) && ! ekc_login_guard_attempt( $user->user_login ) ) ) {
 		delete_user_meta( $user_id, 'ekc_2fa_pending' );
 		ekc_2fa_back_to_login( 'locked' );
 	}

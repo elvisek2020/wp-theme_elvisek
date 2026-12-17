@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.19.0 — 2026-12-17
+
+Opravy z bezpečnostního auditu (17. 12. 2026): ochrana přihlášení drží i při souběžných pokusech a web neprozradí, jestli účet existuje.
+
+### ElvisEK Core
+- **Omezení pokusů o přihlášení** (login-guard 1.3.0): pokus se započítá ještě před ověřením hesla a pod zámkem v databázi, takže ani desítky souběžných pokusů neprojdou víc než nastaveným počtem (dřív se jich při 100 souběžných pokusech občas ověřilo 8 místo 5). Platí i pro kódy dvoufázového ověření (two-factor 1.2.0)
+- **Aplikační hesla v REST** se počítají do blokace i do logu přihlášení a ze zablokované IP se neověřují
+- **Zapomenuté heslo**: z jedné IP nejvýš 5 žádostí za 15 minut a jednomu uživateli nejvýš 3 e-maily s odkazem za hodinu (proti zahlcení schránky)
+- **Skrytá uživatelská jména** (hardening 1.2.0): přihlášení přes REST vrací pro neexistující jméno, neexistující e-mail i chybné heslo stejnou chybu, zapomenuté heslo pro neexistující účet odpoví stejně jako po odeslání e-mailu a komentáře nemají třídu `comment-author-<login>`
+
+### Vydání
+- Šablona i plugin 0.19.0 (šablona beze změny)
+
 ## v0.18.0 — 2026-11-02
 
 ### ElvisEK Core

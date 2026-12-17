@@ -10,8 +10,60 @@ Stav proti kanonu: `python3 -I scripts/modules.py status <repo>/plugins/elvisek-
 
 ## Čeká na převzetí do skillu
 
-Zatím nic. Na příští verzi modulu `two-factor`: komentář v hlavičce uvádí jako příklad klienta
-aplikačních hesel „wp.py“ (nástroj tohoto webu) — nahradit obecným popisem.
+### v0.19.0 — opravy z bezpečnostního auditu (2026-12-17)
+
+| Modul | Verze | Změna |
+|---|---|---|
+| `login-guard` | 1.2.0 → 1.3.0 | pokus se počítá předem pod zámkem `GET_LOCK`, aplikační hesla v REST, limit zapomenutého hesla |
+| `two-factor` | 1.1.0 → 1.2.0 | kód se počítá do blokace předem (`ekc_login_guard_attempt()`); v hlavičce místo „wp.py“ obecně „skripty“ |
+| `hardening` | 1.1.1 → 1.2.0 | `hide_users` skrývá existenci účtu i v REST, zapomenutém hesle a třídě komentáře |
+
+##### login-guard 1.3.0
+
+- **Souběh (race condition)**: dřív se `ekc_lockouts` četla ve filtru `authenticate` (99) a zapisovala
+  v `wp_login_failed` bez zámku, souběžné požadavky si přepisovaly počítadla (na localhostu při 100
+  souběžných pokusech občas 8 ověřených místo 5). Teď:
+  - `ekc_lockouts_lock()` / `ekc_lockouts_release( $got )`: MySQL `GET_LOCK( {prefix}ekc_lockouts, 3 )`,
+    po získání zahodí option z cache požadavku. Bez podpory nebo po timeoutu pokračuje bez zámku.
+  - `authenticate` priorita 1 (`ekc_login_guard_precount`): s vyplněným jménem i heslem zavolá
+    `ekc_login_guard_attempt( $username )` – pod zámkem přičte pokus; nad `login_attempts` nebo při
+    blokaci vrátí false a filtr 99 vrátí `ekc_locked` bez ohledu na heslo.
+  - Správné heslo (filtr 99 dostane `WP_User`) pokus vrátí (`ekc_login_guard_refund()`), takže účet
+    s 2FA neplatí za heslo, jen za kódy. `wp_login` vynuluje, `wp_login_failed` už předem
+    započítaný pokus nepřičítá znovu, jen při dosažení limitu nastaví blokaci.
+  - Stav požadavku `ekc_login_guard_request()` (`pre`, `rejected`). `ekc_lockouts_row()` = záznam
+    s výchozími hodnotami. `ekc_lockouts_clear()` také pod zámkem.
+  - Veřejná funkce pro jiné moduly: `ekc_login_guard_attempt( $username ): bool` (volá two-factor).
+- **Aplikační hesla**: jádro je ověřuje mimo `authenticate` a `wp_login_failed` nevolá.
+  `application_password_failed_authentication` → `do_action( 'wp_login_failed', PHP_AUTH_USER, $error )`
+  pro `invalid_username`, `invalid_email`, `incorrect_password`, `application_passwords_disabled_for_user`
+  (počítá blokace i login-log). Filtr `application_password_is_api_request` (99) vrátí pro zablokovanou
+  IP false – heslo se neověří a požadavek pokračuje jako nepřihlášený (žádný rozdíl správné/špatné).
+  Pozor na staging za HTTP Basic auth: každý REST požadavek s hlavičkou Authorization se počítá jako
+  chybný pokus (jádro ho stejně odmítá s 401).
+- **Zapomenuté heslo** (`lostpassword_post` priorita 5, jen wp-login.php, ne prázdné pole, ne whitelist):
+  `EKC_LOSTPASS_IP` = 5 žádostí za 15 min z IP (klíč jako blokace, transient `ekc_lp_<md5>`), nad limitem
+  chyba `ekc_locked`; `EKC_LOSTPASS_USER` = 3 e-maily za hodinu jednomu uživateli (transient
+  `ekc_lp_u<ID>`), nad limitem přesměrování jako po odeslání bez e-mailu (neprozradí existenci účtu).
+  Nad limitem se TTL neprodlužuje.
+
+##### two-factor 1.2.0
+
+- `ekc_2fa_verify()`: po kontrole běžící blokace volá `ekc_login_guard_attempt( $user->user_login )`
+  (jen když login-guard existuje); false → smazat rozpracované přihlášení, zpět s `locked`.
+  Na localhostu: 20 souběžných chybných kódů → ověřily se nejvýš 3, pak blokace.
+- Hlavička: aplikační hesla „(REST, skripty, mobilní aplikace)“ místo „wp.py“.
+
+##### hardening 1.2.0 (`hide_users`)
+
+- `rest_authentication_errors` (100): `invalid_username`, `invalid_email`, `incorrect_password`,
+  `application_passwords_disabled_for_user` → jedna chyba `incorrect_password` „Neplatné přihlašovací
+  údaje.“ (401). Dřív šlo přes Basic auth na libovolný endpoint zjistit, jestli jméno nebo e-mail existuje.
+- `lostpassword_post` (20, jen wp-login.php): neexistující účet bez jiných chyb → stejné přesměrování
+  jako wp-login.php po odeslání (`redirect_to`, jinak `wp-login.php?checkemail=confirm`). Zbývá
+  časový rozdíl (skutečné odeslání e-mailu je pomalejší).
+- `comment_class`: bez `comment-author-<nicename>` (nicename bývá login). `bypostauthor` zůstává.
+- Popis volby doplněný.
 
 ## Převzato do skillu
 
