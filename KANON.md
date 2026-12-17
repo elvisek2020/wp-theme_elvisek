@@ -12,10 +12,17 @@ Stav proti kanonu: `python3 -I scripts/modules.py status <repo>/plugins/elvisek-
 
 ### v0.19.0 — opravy z bezpečnostního auditu (2026-12-17)
 
+Stav: agent pro skilly změny převzal do kanonu 2026-12-17 (login-guard 1.3.0 a hardening 1.2.0
+beze změny, two-factor jako **1.2.1**, protože 1.2.0 už weby měly s jiným obsahem). Ve skillu
+zatím necommitnuto. Web je srovnaný přes `modules.py sync` s lokálním kanonem (two-factor 1.2.1,
+common 1.0.4, settings 1.1.1, auto-updates 1.1.0, uninstall.php). Kanon vynucuje 2FA u správců
+(`two_factor_required` výchozí true), elvisek.cz ho vypíná projektovým filtrem
+`ekc_settings_defaults` v `inc/site-elvisek.php`. Až bude skill commitnutý, přesunout do „Převzato“.
+
 | Modul | Verze | Změna |
 |---|---|---|
 | `login-guard` | 1.2.0 → 1.3.0 | pokus se počítá předem pod zámkem `GET_LOCK`, aplikační hesla v REST, limit zapomenutého hesla |
-| `two-factor` | 1.1.0 → 1.2.0 | kód se počítá do blokace předem (`ekc_login_guard_attempt()`); v hlavičce místo „wp.py“ obecně „skripty“ |
+| `two-factor` | 1.1.0 → 1.2.1 | kód se počítá do blokace předem (`ekc_login_guard_attempt()`); v hlavičce místo „wp.py“ obecně „skripty“ |
 | `hardening` | 1.1.1 → 1.2.0 | `hide_users` skrývá existenci účtu i v REST, zapomenutém hesle a třídě komentáře |
 
 ##### login-guard 1.3.0
@@ -47,7 +54,7 @@ Stav proti kanonu: `python3 -I scripts/modules.py status <repo>/plugins/elvisek-
   `ekc_lp_u<ID>`), nad limitem přesměrování jako po odeslání bez e-mailu (neprozradí existenci účtu).
   Nad limitem se TTL neprodlužuje.
 
-##### two-factor 1.2.0
+##### two-factor 1.2.1 (na webu nejdřív jako 1.2.0)
 
 - `ekc_2fa_verify()`: po kontrole běžící blokace volá `ekc_login_guard_attempt( $user->user_login )`
   (jen když login-guard existuje); false → smazat rozpracované přihlášení, zpět s `locked`.

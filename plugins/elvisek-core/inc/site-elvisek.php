@@ -49,3 +49,14 @@ function ek_site_migrate_security(): bool {
 	}
 	return true;
 }
+
+/* =========================================================================
+ * Dvoufázové ověření: kanon (two-factor 1.2.1) ho u správců ve výchozím stavu vynucuje,
+ * na elvisek.cz je vynucení vypnuté (rozhodnutí Elviska 17. 12. 2026). Jen výchozí hodnota:
+ * uložené nastavení v Nastavení → ElvisEK Core → Přihlášení má přednost.
+ * ====================================================================== */
+
+add_filter( 'ekc_settings_defaults', function ( array $defaults ): array {
+	$defaults['two_factor_required'] = false;
+	return $defaults;
+} );

@@ -1,7 +1,7 @@
 <?php
 /**
  * EKC module: common
- * Version: 1.0.3
+ * Version: 1.0.4
  * Requires: –
  * Replaces: –
  * Summary: Společné API pro moduly: registr nastavení, helpery, karanténa, kostra Údržby webu a migrace dat.
@@ -200,7 +200,9 @@ function ekc_settings_defaults(): array {
 	foreach ( ekc_settings_fields() as $key => $field ) {
 		$defaults[ $key ] = $field['default'];
 	}
-	return $defaults;
+	// Projektová výchozí hodnota (platí, dokud správce nastavení neuloží). Filtr nesmí volat ekc_opt().
+	$filtered = apply_filters( 'ekc_settings_defaults', $defaults );
+	return is_array( $filtered ) ? array_merge( $defaults, array_intersect_key( $filtered, $defaults ) ) : $defaults;
 }
 
 /**
@@ -269,6 +271,23 @@ function ekc_client_ip(): string {
 	$ip = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : '';
 	$ip = (string) ekc_filter( 'ekc_client_ip', $ip );
 	return filter_var( $ip, FILTER_VALIDATE_IP ) ? $ip : '0.0.0.0';
+}
+
+/**
+ * Adresa aktuální stránky (veřejné formuláře mimo single: archiv, výpis článků). Na webu
+ * v podadresáři se podadresář z REQUEST_URI nepřidá podruhé (home_url( add_query_arg() ) by
+ * dalo /sub/sub/…).
+ *
+ * @return string
+ */
+function ekc_current_url(): string {
+	$request = isset( $_SERVER['REQUEST_URI'] ) ? (string) wp_unslash( $_SERVER['REQUEST_URI'] ) : '/'; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- čistí esc_url při výpisu
+	$request = '/' . ltrim( $request, '/' );
+	$base    = rtrim( (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH ), '/' );
+	if ( '' !== $base && ( $request === $base || str_starts_with( $request, $base . '/' ) || str_starts_with( $request, $base . '?' ) ) ) {
+		$request = substr( $request, strlen( $base ) );
+	}
+	return home_url( '' !== $request ? $request : '/' );
 }
 
 /**

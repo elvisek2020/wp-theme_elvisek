@@ -1,7 +1,7 @@
 <?php
 /**
  * EKC module: settings
- * Version: 1.1.0
+ * Version: 1.1.1
  * Requires: common
  * Replaces: –
  * Summary: Stránka Nastavení → NAZEV Core vykreslená z registru nastavení (ekc_settings_register).
@@ -15,7 +15,7 @@ defined( 'ABSPATH' ) || exit;
  * @return string[]
  */
 function ekc_settings_section_order(): array {
-	return array( 'Přihlášení', 'Zabezpečení', 'SEO', 'Obsah', 'Média', 'Komentáře', 'Aktualizace', 'Administrace', 'Obecné' );
+	return array( 'Přihlášení', 'Zabezpečení', 'SEO', 'Obsah', 'Rezervace', 'Média', 'Komentáře', 'Aktualizace', 'Administrace', 'Obecné' );
 }
 
 /**

@@ -5,10 +5,11 @@
 Opravy z bezpečnostního auditu (17. 12. 2026): ochrana přihlášení drží i při souběžných pokusech a web neprozradí, jestli účet existuje.
 
 ### ElvisEK Core
-- **Omezení pokusů o přihlášení** (login-guard 1.3.0): pokus se započítá ještě před ověřením hesla a pod zámkem v databázi, takže ani desítky souběžných pokusů neprojdou víc než nastaveným počtem (dřív se jich při 100 souběžných pokusech občas ověřilo 8 místo 5). Platí i pro kódy dvoufázového ověření (two-factor 1.2.0)
+- **Omezení pokusů o přihlášení** (login-guard 1.3.0): pokus se započítá ještě před ověřením hesla a pod zámkem v databázi, takže ani desítky souběžných pokusů neprojdou víc než nastaveným počtem (dřív se jich při 100 souběžných pokusech občas ověřilo 8 místo 5). Platí i pro kódy dvoufázového ověření
 - **Aplikační hesla v REST** se počítají do blokace i do logu přihlášení a ze zablokované IP se neověřují
 - **Zapomenuté heslo**: z jedné IP nejvýš 5 žádostí za 15 minut a jednomu uživateli nejvýš 3 e-maily s odkazem za hodinu (proti zahlcení schránky)
 - **Skrytá uživatelská jména** (hardening 1.2.0): přihlášení přes REST vrací pro neexistující jméno, neexistující e-mail i chybné heslo stejnou chybu, zapomenuté heslo pro neexistující účet odpoví stejně jako po odeslání e-mailu a komentáře nemají třídu `comment-author-<login>`
+- Moduly srovnané s kanonem skillu: two-factor 1.2.1 (kanon ve výchozím stavu vynucuje 2FA u správců, na tomto webu zůstává vynucení vypnuté projektovým filtrem `ekc_settings_defaults`), common 1.0.4 (filtr `ekc_settings_defaults`, `ekc_current_url()`), settings 1.1.1, auto-updates 1.1.0 (za vlastní se považuje i šablona vydávaná ze stejného repozitáře) a `uninstall.php`
 
 ### Vydání
 - Šablona i plugin 0.19.0 (šablona beze změny)
