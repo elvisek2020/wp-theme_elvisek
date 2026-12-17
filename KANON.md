@@ -10,14 +10,18 @@ Stav proti kanonu: `python3 -I scripts/modules.py status <repo>/plugins/elvisek-
 
 ## Čeká na převzetí do skillu
 
-### v0.19.0 — opravy z bezpečnostního auditu (2026-12-17)
+Zatím nic.
 
-Stav: agent pro skilly změny převzal do kanonu 2026-12-17 (login-guard 1.3.0 a hardening 1.2.0
-beze změny, two-factor jako **1.2.1**, protože 1.2.0 už weby měly s jiným obsahem). Ve skillu
-zatím necommitnuto. Web je srovnaný přes `modules.py sync` s lokálním kanonem (two-factor 1.2.1,
-common 1.0.4, settings 1.1.1, auto-updates 1.1.0, uninstall.php). Kanon vynucuje 2FA u správců
+## Převzato do skillu
+
+### v0.19.0 — opravy z bezpečnostního auditu — převzato 2026-12-17
+
+Převzato do kanonu 2026-12-17, ve skillu commit `c1230d0`: login-guard 1.3.0 a hardening 1.2.0
+beze změny, two-factor jako **1.2.1** (1.2.0 už weby měly s jiným obsahem). Web je srovnaný přes
+`modules.py sync` (two-factor 1.2.1, common 1.0.4, settings 1.1.1, auto-updates 1.1.0,
+uninstall.php), `modules.py status` hlásí vše aktuální. Kanon vynucuje 2FA u správců
 (`two_factor_required` výchozí true), elvisek.cz ho vypíná projektovým filtrem
-`ekc_settings_defaults` v `inc/site-elvisek.php`. Až bude skill commitnutý, přesunout do „Převzato“.
+`ekc_settings_defaults` v `inc/site-elvisek.php`. Vydáno jako v0.19.0.
 
 | Modul | Verze | Změna |
 |---|---|---|
@@ -71,8 +75,6 @@ common 1.0.4, settings 1.1.1, auto-updates 1.1.0, uninstall.php). Kanon vynucuje
   časový rozdíl (skutečné odeslání e-mailu je pomalejší).
 - `comment_class`: bez `comment-author-<nicename>` (nicename bývá login). `bypostauthor` zůstává.
 - Popis volby doplněný.
-
-## Převzato do skillu
 
 ### v0.17.0 + v0.18.0 — převzato 2026-11-02
 
