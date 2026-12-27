@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.19.1 — 2026-12-27
+
+Opravy z bezpečnostní revize 27. 12. 2026.
+
+### ElvisEK Core
+- **Přihlášení neprozradí existenci účtu ani dobou odpovědi** (login-guard 1.3.1): neexistující účet odpovídá stejně rychle jako existující a ze zablokované IP se heslo vůbec neověřuje
+- **Zámek počítadla pokusů** má název jedinečný pro web, takže ho na sdíleném databázovém serveru nemůže zdržovat jiný web
+
+### Šablona
+- **Články chráněné heslem**: začátek textu už není v meta popisu, Open Graph a JSON-LD (seo 1.0.2) a „Ve zkratce“ ho bez hesla nevrátí ani REST API (common 1.0.3)
+- Moduly srovnané s kanonem skillu: aktualizace šablony (updater 1.0.2) hlídá, že balíček obsahuje správnou šablonu, a umí víc šablon z jednoho repozitáře
+
+### Vydání
+- Šablona i plugin 0.19.1
+
 ## v0.19.0 — 2026-12-17
 
 Opravy z bezpečnostního auditu (17. 12. 2026): ochrana přihlášení drží i při souběžných pokusech a web neprozradí, jestli účet existuje.

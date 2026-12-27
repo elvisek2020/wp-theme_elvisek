@@ -1,7 +1,7 @@
 <?php
 /**
  * EKT module: common
- * Version: 1.0.1
+ * Version: 1.0.3
  * Requires: –
  * Replaces: –
  * Assets: –
@@ -754,8 +754,10 @@ function ekt_post_settings_for( string $post_type ): array {
  * Registrace post meta (show_in_rest) pro všechna pole.
  */
 function ekt_post_settings_register_meta(): void {
+	$types = array();
 	foreach ( ekt_post_setting_fields() as $key => $field ) {
 		foreach ( $field['post_types'] as $post_type ) {
+			$types[ $post_type ] = true;
 			register_post_meta(
 				$post_type,
 				'ekt_' . $key,
@@ -769,8 +771,36 @@ function ekt_post_settings_register_meta(): void {
 			);
 		}
 	}
+	foreach ( array_keys( $types ) as $post_type ) {
+		add_filter( 'rest_prepare_' . $post_type, 'ekt_post_settings_rest_protect', 10, 2 );
+	}
 }
 add_action( 'init', 'ekt_post_settings_register_meta', 20 );
+
+/**
+ * REST: textová pole článku chráněného heslem (Ve zkratce…) jen pro toho, kdo ho smí upravit.
+ * Obsah a úryvek jádro bez hesla skryje samo, meta ne.
+ *
+ * @param WP_REST_Response $response Odpověď.
+ * @param WP_Post          $post     Článek.
+ * @return WP_REST_Response
+ */
+function ekt_post_settings_rest_protect( $response, $post ) {
+	if ( ! $response instanceof WP_REST_Response || ! $post instanceof WP_Post || '' === $post->post_password || current_user_can( 'edit_post', $post->ID ) ) {
+		return $response;
+	}
+	$data = $response->get_data();
+	if ( ! is_array( $data ) || ! is_array( $data['meta'] ?? null ) ) {
+		return $response;
+	}
+	foreach ( ekt_post_settings_for( $post->post_type ) as $key => $field ) {
+		if ( is_string( $data['meta'][ 'ekt_' . $key ] ?? null ) ) {
+			$data['meta'][ 'ekt_' . $key ] = '';
+		}
+	}
+	$response->set_data( $data );
+	return $response;
+}
 
 /**
  * Box v editoru pro typy obsahu, které mají aspoň jedno pole.
@@ -1345,7 +1375,8 @@ add_action( 'admin_notices', 'ekt_core_notice' );
 /* =========================================================================
  * 10) Přepnutí šablony (after_switch_theme, priorita 20 = po automatickém mapování WordPressu)
  * Převezme menu a logo ze staré šablony, zruší duplicitní menu, uklidí výchozí widgety,
- * doplní menu Polylangu po jazycích a převede staré theme_mods podle EKT_LEGACY.
+ * doplní menu Polylangu po jazycích, převede staré theme_mods podle EKT_LEGACY a převezme volby
+ * ekt_* z předchozí šablony na kanonu.
  * ====================================================================== */
 
 /**
@@ -1367,15 +1398,25 @@ function ekt_after_switch_theme( $old_name, $old_theme = null ): void {
 	ekt_switch_widgets();
 	ekt_switch_polylang_menus( $old_slug );
 
+	$mods = get_theme_mods();
+	$mods = is_array( $mods ) ? $mods : array();
+
 	// Staré theme_mods (ek_*, iv_*, mnd_*) ze šablony s jiným slugem → ekt_* (jen chybějící).
 	if ( ekt_legacy_prefixes() && $old ) {
-		$mods = get_theme_mods();
-		$mods = is_array( $mods ) ? $mods : array();
 		list( $new ) = ekt_convert_legacy_mods( $old );
 		foreach ( $new as $key => $value ) {
 			if ( ! array_key_exists( $key, $mods ) ) {
 				set_theme_mod( $key, $value );
+				$mods[ $key ] = $value;
 			}
+		}
+	}
+
+	// Přechod mezi dvěma šablonami na kanonu (nový vzhled téhož webu): kanonické volby ekt_*
+	// (GA ID, sítě, patička, meta description…) se převezmou, projektové ekt_site_* ne.
+	foreach ( $old as $key => $value ) {
+		if ( is_string( $key ) && str_starts_with( $key, 'ekt_' ) && ! str_starts_with( $key, 'ekt_site_' ) && ! array_key_exists( $key, $mods ) ) {
+			set_theme_mod( $key, $value );
 		}
 	}
 	do_action( 'ekt_after_switch_theme', $old_slug, $old );

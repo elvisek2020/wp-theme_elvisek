@@ -10,7 +10,35 @@ Stav proti kanonu: `python3 -I scripts/modules.py status <repo>/plugins/elvisek-
 
 ## Čeká na převzetí do skillu
 
-Zatím nic.
+### v0.19.1 — opravy z bezpečnostní revize (2026-12-27)
+
+| Modul | Verze | Změna |
+|---|---|---|
+| `login-guard` (plugin) | 1.3.0 → 1.3.1 | stejná doba odpovědi pro existující i neexistující účet, jedinečný název zámku |
+| `common` (šablona) | 1.0.2 → 1.0.3 | textová pole Nastavení článku se u článku s heslem v REST skryjí |
+
+Ze skillu web zároveň převzal `common` 1.0.2, `seo` 1.0.2 (oprava meta popisu chráněných článků)
+a `updater` 1.0.2.
+
+##### login-guard 1.3.1
+
+- **Doba odpovědi**: jádro počítá hash hesla jen u existujícího účtu (na localhostu 327 ms proti
+  39 ms, i ze zablokované IP). Teď:
+  - `ekc_login_guard_core_check( false )` u odmítnutého pokusu odebere z filtru `authenticate`
+    `wp_authenticate_username_password` a `wp_authenticate_email_password`; filtr s prioritou 99 je
+    vrátí. Ze zablokované IP se heslo neověřuje (17 ms pro oba případy).
+  - u `invalid_username` a `invalid_email` se spočítá `wp_hash_password()`, stejně drahé jako
+    ověření (195 ms pro oba případy). Účet se starým hashem (phpass), který se od WordPressu 6.8
+    nepřihlásil, se časem pořád liší.
+  - filtr `ekc_login_guard_authenticate()` má nový třetí parametr `$password`.
+- **Název zámku**: `GET_LOCK` platí pro celý databázový server. `ekc_lockouts_lock_name()` =
+  `ekc_lockouts_` + md5( DB_NAME, prefix, sůl ). Dřívější `{prefix}ekc_lockouts` šlo držet z cizí
+  databáze: přihlášení čekalo 6 s a pokračovalo bez zámku.
+
+##### common 1.0.3 (šablona)
+
+- `ekt_post_settings_rest_protect()` na `rest_prepare_{typ}`: u obsahu s heslem vyprázdní textová
+  pole `ekt_*` v `meta`, pokud uživatel nemá `edit_post`. Jádro skrývá jen obsah a úryvek.
 
 ## Převzato do skillu
 

@@ -1,7 +1,7 @@
 <?php
 /**
  * EKC module: login-guard
- * Version: 1.3.0
+ * Version: 1.3.1
  * Requires: common
  * Replaces: limit-login-attempts-reloaded, loginizer, advanced-nocaptcha-recaptcha, all-in-one-wp-security-and-firewall
  * Summary: Limit pokusů o přihlášení s eskalací blokace, zbývajícími pokusy a zrušením blokací.
@@ -269,6 +269,17 @@ function ekc_lockouts(): array {
 }
 
 /**
+ * Název zámku. GET_LOCK platí pro celý databázový server (na sdíleném hostingu i pro cizí
+ * databáze), proto je název jedinečný pro web a bez znalosti solí se nedá uhodnout.
+ *
+ * @return string Nejvýš 64 znaků (limit MySQL).
+ */
+function ekc_lockouts_lock_name(): string {
+	global $wpdb;
+	return 'ekc_lockouts_' . md5( DB_NAME . '|' . $wpdb->prefix . '|' . wp_salt( 'nonce' ) );
+}
+
+/**
  * Zámek nad option ekc_lockouts (MySQL GET_LOCK), aby souběžné požadavky nepřepisovaly
  * počítadla jeden druhému. Po získání zámku zahodí option z cache požadavku, ať se čte čerstvá.
  * Bez podpory GET_LOCK nebo po vypršení čekání pokračuje bez zámku (chování jako dřív).
@@ -277,7 +288,7 @@ function ekc_lockouts(): array {
  */
 function ekc_lockouts_lock(): bool {
 	global $wpdb;
-	$got = '1' === (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, %d)', $wpdb->prefix . 'ekc_lockouts', 3 ) );
+	$got = '1' === (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, %d)', ekc_lockouts_lock_name(), 3 ) );
 	wp_cache_delete( 'ekc_lockouts', 'options' );
 	wp_cache_delete( 'notoptions', 'options' );
 	return $got;
@@ -291,7 +302,7 @@ function ekc_lockouts_lock(): bool {
 function ekc_lockouts_release( bool $got ): void {
 	global $wpdb;
 	if ( $got ) {
-		$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $wpdb->prefix . 'ekc_lockouts' ) );
+		$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', ekc_lockouts_lock_name() ) );
 	}
 }
 
@@ -504,6 +515,29 @@ function ekc_login_guard_refund(): void {
 }
 
 /**
+ * Ověření hesla v jádru (filtr authenticate, priorita 20) pro tento pokus vypne, nebo zase zapne.
+ * Odmítnutý pokus tak heslo vůbec neověřuje: nestojí výkon a doba odpovědi neprozradí, jestli
+ * účet existuje (jádro počítá hash jen u existujícího).
+ *
+ * @param bool $on Zapnout zpět (jen to, co modul sám vypnul).
+ */
+function ekc_login_guard_core_check( bool $on ): void {
+	static $removed = array();
+	if ( $on ) {
+		foreach ( $removed as $callback ) {
+			add_filter( 'authenticate', $callback, 20, 3 );
+		}
+		$removed = array();
+		return;
+	}
+	foreach ( array( 'wp_authenticate_username_password', 'wp_authenticate_email_password' ) as $callback ) {
+		if ( remove_filter( 'authenticate', $callback, 20 ) ) {
+			$removed[] = $callback;
+		}
+	}
+}
+
+/**
  * Filtr authenticate (priorita 1): pokus s vyplněným jménem i heslem započítat před ověřením.
  *
  * @param WP_User|WP_Error|null $user     Výsledek ověření.
@@ -516,7 +550,9 @@ function ekc_login_guard_precount( $user, $username = '', $password = '' ) {
 		ekc_login_guard_request( array( 'rejected' => false ) );
 		return $user;
 	}
-	ekc_login_guard_attempt( (string) $username );
+	if ( ! ekc_login_guard_attempt( (string) $username ) ) {
+		ekc_login_guard_core_check( false ); // zpět zapne ekc_login_guard_authenticate()
+	}
 	return $user;
 }
 add_filter( 'authenticate', 'ekc_login_guard_precount', 1, 3 );
@@ -528,9 +564,11 @@ add_filter( 'authenticate', 'ekc_login_guard_precount', 1, 3 );
  *
  * @param WP_User|WP_Error|null $user     Výsledek ověření.
  * @param string                $username Uživatelské jméno.
+ * @param string                $password Heslo.
  * @return WP_User|WP_Error|null
  */
-function ekc_login_guard_authenticate( $user, $username ) {
+function ekc_login_guard_authenticate( $user, $username, $password = '' ) {
+	ekc_login_guard_core_check( true );
 	if ( ! ekc_opt( 'login_protection' ) ) {
 		return $user;
 	}
@@ -554,6 +592,10 @@ function ekc_login_guard_authenticate( $user, $username ) {
 	}
 
 	if ( is_wp_error( $user ) && array_intersect( $user->get_error_codes(), array( 'invalid_username', 'invalid_email', 'incorrect_password' ) ) ) {
+		// Neexistující účet: stejně drahý výpočet jako ověření hesla, ať ho neprozradí doba odpovědi.
+		if ( array_intersect( $user->get_error_codes(), array( 'invalid_username', 'invalid_email' ) ) ) {
+			wp_hash_password( (string) $password );
+		}
 		$in_window = (int) $row['s'] + ekc_login_window() > time() ? (int) $row['f'] : 0;
 		$fails     = $state['pre'] ? $in_window : $in_window + 1;
 		$left      = (int) ekc_opt( 'login_attempts' ) - $fails;
@@ -572,7 +614,7 @@ function ekc_login_guard_authenticate( $user, $username ) {
 
 	return $user;
 }
-add_filter( 'authenticate', 'ekc_login_guard_authenticate', 99, 2 );
+add_filter( 'authenticate', 'ekc_login_guard_authenticate', 99, 3 );
 
 /**
  * Neúspěšný pokus: započítat (pokud už není započítaný předem) a po limitu zablokovat.
