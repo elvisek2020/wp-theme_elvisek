@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.20.0 — 2026-12-29
+
+Web si umí vlastní plugin a šablonu aktualizovat sám.
+
+### ElvisEK Core
+- **Automatické aktualizace vlastního pluginu a šablony** (auto-updates 1.2.0): nová volba v *Nastavení → ElvisEK Core → Aktualizace* – ručně, automaticky den po vydání (nastaveno na tomto webu), nebo automaticky hned. Ruční aktualizace funguje vždy a bez čekání
+- Těsně před instalací se vydání znovu ověří na GitHubu (updater 1.2.0), takže stažená verze se nenainstaluje. Výměna souboru ve vydání odklad počítá znovu
+- Verzi pluginu, kterou WordPress po fatální chybě vrátil zpět, už web znovu nezkouší a šablona na ni nepřejde
+
+### Vydání
+- Před zveřejněním se plugin i šablona nainstalují do čistého WordPressu a projde se web i administrace (`tools/smoke-test.sh`), stejná zkouška běží i při pushi do `main`
+- Cizí akce ve workflow jsou připnuté na konkrétní commit
+- Šablona i plugin 0.20.0 (šablona beze změny)
+
 ## v0.19.1 — 2026-12-27
 
 Opravy z bezpečnostní revize 27. 12. 2026.

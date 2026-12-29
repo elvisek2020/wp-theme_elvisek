@@ -1,0 +1,33 @@
+# Stejná zkouška jako před vydáním (release.yml), ale už při pushi do main,
+# aby se chyba našla dřív, než vznikne tag.
+name: Test
+
+on:
+  push:
+    branches: [main]
+    paths: ["plugins/**", "theme/**", "tools/smoke-test.sh", ".github/workflows/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PHP_VERSION: "8.5"   # stejně jako v release.yml
+
+jobs:
+  smoke:
+    name: Zkouška v čistém WordPressu
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Sestavení ZIPů
+        run: |
+          (cd plugins && zip -rq ../elvisek-core.zip elvisek-core)
+          (cd theme && zip -rq ../elvisek.zip elvisek)
+
+      - name: Zkouška
+        run: tools/smoke-test.sh elvisek-core.zip elvisek.zip

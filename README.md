@@ -105,7 +105,9 @@ Moduly pluginu jsou kanonické moduly ze skillu `wp-custom-theme` (stejné na v�
 
 ## Aktualizace
 
-Šablona i plugin si nové vydání najdou samy. Stačí *Nástěnka → Aktualizace → Zkontrolovat znovu* a aktualizovat.
+Šablona i plugin si nové vydání najdou samy. Na elvisek.cz se nainstalují samy den po vydání, volba je v *Nastavení → ElvisEK Core → Aktualizace*. Hned a ručně: *Nástěnka → Aktualizace → Zkontrolovat znovu* a aktualizovat.
+
+Špatné vydání, které se ještě nenainstalovalo, zastavíte tak, že ho na GitHubu označíte jako *pre-release* nebo smažete.
 
 ---
 
@@ -116,8 +118,8 @@ theme/elvisek/            šablona (podrobnosti v theme/elvisek/README.md)
 plugins/elvisek-core/     plugin
 mu-plugins/               pomůcky jen pro lokální vývoj — nenasazovat
 dev/                      lokální WordPress v Dockeru (dev/README.md)
-tools/                    wp.py (REST API klient), img.py (příprava obrázků)
-.github/workflows/        sestavení vydání
+tools/                    wp.py (REST API klient), img.py (příprava obrázků), smoke-test.sh (zkouška vydání)
+.github/workflows/        zkouška při pushi a sestavení vydání
 ```
 
 **Lokální prostředí** — WordPress v Dockeru na `http://localhost:8080`, šablona a plugin jsou do kontejneru připojené přímo z repozitáře (bez kopírování). Návod v [`dev/README.md`](dev/README.md).

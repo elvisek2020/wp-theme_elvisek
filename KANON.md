@@ -10,6 +10,30 @@ Stav proti kanonu: `python3 -I scripts/modules.py status <repo>/plugins/elvisek-
 
 ## Čeká na převzetí do skillu
 
+### v0.20.0 — automatické aktualizace vlastního pluginu a šablony (2026-12-29)
+
+| Modul | Verze | Změna |
+|---|---|---|
+| `auto-updates` (plugin) | 1.1.0 → 1.2.0 | volba `own_updates` (`manual` výchozí, `delayed`, `auto`) |
+| `updater` (plugin) | 1.1.0 → 1.2.0 | `ekc_release_fetch()`, `ekc_release_fresh()`, klíč `released` ve vydání |
+| `templates/release.yml` | – | zkouška ZIPů v čistém WordPressu, akce připnuté na commit, `persist-credentials: false` |
+
+- Výchozí `manual` = na ostatních webech se nic nezmění. elvisek.cz má `delayed` přes filtr
+  `ekc_settings_defaults` v `inc/site-elvisek.php`.
+- `ekc_own_update_ready( $item )`: balíček musí být z vydání `EKC_REPO`, verze musí být i teď poslední
+  vydání na GitHubu (`ekc_release_fresh()`, bez cache, jednou za požadavek) a u `delayed` aspoň
+  `EKC_OWN_UPDATE_DELAY` (den) stará. `released` = novější z `published_at` a `updated_at` souborů.
+  Když GitHub neodpoví, čeká se.
+- Filtry `auto_update_plugin` / `auto_update_theme`: `$update === null` znamená dotaz z administrace
+  (vrací, jestli je volba zapnutá), aktualizátor posílá true/false.
+- Šablona se aktualizuje, až když je plugin na disku aspoň ve stejné verzi. Předpokládá společnou
+  verzi pluginu a šablony ve vydání.
+- Option `ekc_own_update_failed` = verze, kterou WordPress vrátil po fatální chybě (kódy
+  `plugin_update_fatal_error*`); znovu se nezkouší. Pro šablonu WordPress takovou pojistku nemá,
+  proto zkouška před vydáním.
+- `tools/smoke-test.sh <plugin.zip> <šablona.zip>` a `.github/workflows/test.yml` jsou nové, adresy
+  v testu jsou pro moduly tohoto webu.
+
 ### v0.19.1 — opravy z bezpečnostní revize (2026-12-27)
 
 | Modul | Verze | Změna |

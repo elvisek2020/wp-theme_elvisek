@@ -60,3 +60,13 @@ add_filter( 'ekc_settings_defaults', function ( array $defaults ): array {
 	$defaults['two_factor_required'] = false;
 	return $defaults;
 } );
+
+/* =========================================================================
+ * Aktualizace: vlastní plugin a šablona automaticky den po vydání (rozhodnutí Elviska
+ * 29. 12. 2026, kanon má výchozí „ručně“). Uložené nastavení má přednost.
+ * ====================================================================== */
+
+add_filter( 'ekc_settings_defaults', function ( array $defaults ): array {
+	$defaults['own_updates'] = 'delayed';
+	return $defaults;
+} );

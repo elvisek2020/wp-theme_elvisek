@@ -1,7 +1,7 @@
 <?php
 /**
  * EKC module: updater
- * Version: 1.1.0
+ * Version: 1.2.0
  * Requires: common
  * Replaces: –
  * Summary: Aktualizace pluginu z GitHub Releases (Update URI) včetně okna Zobrazit podrobnosti.
@@ -78,16 +78,12 @@ function ekc_updater_headers( string $accept = 'application/vnd.github+json' ): 
 }
 
 /**
- * Poslední vydání s balíčkem SLUG-core.zip (cache site transient ekc_release: úspěch 6 h, chyba 1 h).
+ * Načte poslední vydání s balíčkem SLUG-core.zip z GitHub API (bez cache). Pre-release a koncepty
+ * GitHub jako poslední vydání nevrací.
  *
- * @return array{version:string,url:string,package:string,notes:string,date:string}|array{} Prázdné = nic.
+ * @return array{version:string,url:string,package:string,notes:string,date:string,released:int}|array{} Prázdné = nic nebo chyba.
  */
-function ekc_release(): array {
-	$cached = get_site_transient( 'ekc_release' );
-	if ( is_array( $cached ) ) {
-		return $cached;
-	}
-	$release  = array();
+function ekc_release_fetch(): array {
 	$response = wp_remote_get(
 		'https://api.github.com/repos/' . EKC_REPO . '/releases/latest',
 		array(
@@ -95,24 +91,63 @@ function ekc_release(): array {
 			'headers' => ekc_updater_headers(),
 		)
 	);
-	if ( ! is_wp_error( $response ) && 200 === (int) wp_remote_retrieve_response_code( $response ) ) {
-		$data = json_decode( (string) wp_remote_retrieve_body( $response ), true );
-		foreach ( (array) ( $data['assets'] ?? array() ) as $asset ) {
-			if ( ekc_updater_slug() . '.zip' === ( $asset['name'] ?? '' ) ) {
-				$private = '' !== ekc_updater_token();
-				$release = array(
-					'version' => ltrim( (string) ( $data['tag_name'] ?? '' ), 'vV' ),
-					'url'     => (string) ( $data['html_url'] ?? '' ),
-					// Soukromé repo: stahuje se přes API (s tokenem, viz ekc_updater_http_args).
-					'package' => (string) ( $private ? ( $asset['url'] ?? '' ) : ( $asset['browser_download_url'] ?? '' ) ),
-					'notes'   => (string) ( $data['body'] ?? '' ),
-					'date'    => (string) ( $data['published_at'] ?? '' ),
-				);
-				break;
-			}
+	if ( is_wp_error( $response ) || 200 !== (int) wp_remote_retrieve_response_code( $response ) ) {
+		return array();
+	}
+	$data    = json_decode( (string) wp_remote_retrieve_body( $response ), true );
+	$data    = is_array( $data ) ? $data : array();
+	$release = array();
+	// Stáří vydání = poslední změna: zveřejnění, nebo pozdější výměna souboru ve vydání.
+	$released = (int) strtotime( (string) ( $data['published_at'] ?? '' ) );
+	foreach ( (array) ( $data['assets'] ?? array() ) as $asset ) {
+		$released = $released ? max( $released, (int) strtotime( (string) ( $asset['updated_at'] ?? '' ) ) ) : 0;
+		if ( ekc_updater_slug() . '.zip' === ( $asset['name'] ?? '' ) ) {
+			$private = '' !== ekc_updater_token();
+			$release = array(
+				'version' => ltrim( (string) ( $data['tag_name'] ?? '' ), 'vV' ),
+				'url'     => (string) ( $data['html_url'] ?? '' ),
+				// Soukromé repo: stahuje se přes API (s tokenem, viz ekc_updater_http_args).
+				'package' => (string) ( $private ? ( $asset['url'] ?? '' ) : ( $asset['browser_download_url'] ?? '' ) ),
+				'notes'   => (string) ( $data['body'] ?? '' ),
+				'date'    => (string) ( $data['published_at'] ?? '' ),
+			);
 		}
 	}
+	if ( $release ) {
+		$release['released'] = $released;
+	}
+	return $release;
+}
+
+/**
+ * Poslední vydání (cache site transient ekc_release: úspěch 6 h, chyba 1 h).
+ *
+ * @return array Viz ekc_release_fetch().
+ */
+function ekc_release(): array {
+	$cached = get_site_transient( 'ekc_release' );
+	if ( is_array( $cached ) ) {
+		return $cached;
+	}
+	$release = ekc_release_fetch();
 	set_site_transient( 'ekc_release', $release, $release ? 6 * HOUR_IN_SECONDS : HOUR_IN_SECONDS );
+	return $release;
+}
+
+/**
+ * Poslední vydání čerstvě z GitHubu, jednou za požadavek (rozhodnutí o automatické aktualizaci
+ * v modulu auto-updates). Chyba cache nepřepíše, nabídka v administraci zůstane.
+ *
+ * @return array Viz ekc_release_fetch().
+ */
+function ekc_release_fresh(): array {
+	static $release = null;
+	if ( null === $release ) {
+		$release = ekc_release_fetch();
+		if ( $release ) {
+			set_site_transient( 'ekc_release', $release, 6 * HOUR_IN_SECONDS );
+		}
+	}
 	return $release;
 }
 
